@@ -7,15 +7,18 @@ add_action('plugins_loaded', 'paygatedottogateway_customprovider_init_gateway');
 
 /**
  * Read PayGate's live provider list (control/provider-status/) server side, through the
- * gateway's API domain, falling back to the shared API host if that fails. Not cached, so
- * the settings page always shows the current list, status and minimums.
+ * gateway's own API endpoint. Not cached, so the settings page always shows the current
+ * list, status and minimums.
  *
  * @param string $paygatedottogateway_api_domain Sanitised API domain.
  * @return array|WP_Error map of provider id => array('name', 'status', 'minimum_amount', 'minimum_currency').
  */
 function paygatedottogateway_customprovider_fetch_providers($paygatedottogateway_api_domain) {
-    $paygatedottogateway_domains = array_unique(array_filter(array((string) $paygatedottogateway_api_domain, PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN)));
+    $paygatedottogateway_domains = array_filter(array((string) $paygatedottogateway_api_domain));
     $paygatedottogateway_error   = new WP_Error('paygatedottogateway_provider_status', __('The provider list could not be loaded.', 'instant-approval-payment-gateway'));
+    if (empty($paygatedottogateway_domains)) {
+        return new WP_Error('paygatedottogateway_no_api_domain', __('Add your API endpoint above and save to load the provider list.', 'instant-approval-payment-gateway'));
+    }
 
     foreach ($paygatedottogateway_domains as $paygatedottogateway_domain) {
         $paygatedottogateway_response = wp_remote_get(paygatedottogateway_api_url($paygatedottogateway_domain, 'control/provider-status/'), array('timeout' => 15));
@@ -85,8 +88,8 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
         $this->description = sanitize_text_field($this->get_option('description'));
 
         // Use the configured settings for redirect and icon URLs
-        $this->customprovider_custom_domain = paygatedottogateway_sanitize_domain($this->get_option('customprovider_custom_domain'), PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN);
-        $this->customprovider_custom_api_domain = paygatedottogateway_sanitize_domain($this->get_option('customprovider_custom_api_domain'), PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN);
+        $this->customprovider_custom_domain = paygatedottogateway_valid_checkout_domain($this->get_option('customprovider_custom_domain'));
+        $this->customprovider_custom_api_domain = paygatedottogateway_valid_api_domain($this->get_option('customprovider_custom_api_domain'));
         $this->customprovider_wallet_address = sanitize_text_field($this->get_option('customprovider_wallet_address'));
 		$this->customprovider_custom_provider_tag = sanitize_text_field($this->get_option('customprovider_custom_provider_tag'));
 		$this->customprovider_providers = $this->paygatedotto_customprovider_get_selected_providers();
@@ -126,10 +129,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
                 'type'        => 'text',
                 'description' => sprintf(
     /* translators: %s: link to the custom domain guide */
-    esc_html__('Follow the %s to use your own domain name for the checkout pages and links.', 'instant-approval-payment-gateway'),
-    '<a href="' . esc_url('https://paygate.to/white-label-api-custom-domain-guide/') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
+    esc_html__('Required. Your own checkout domain, for example checkout.yourdomain.com. Connect it with the %s. PayGate addresses such as checkout.paygate.to are no longer accepted.', 'instant-approval-payment-gateway'),
+    '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL) . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
 ), // Escaping description
-                'default'     => esc_html__('checkout.paygate.sbs', 'instant-approval-payment-gateway'), // Escaping default value
+                'default'     => '',
+                'placeholder' => 'checkout.yourdomain.com',
                 'desc_tip'    => false,
             ),
             'customprovider_custom_api_domain' => array(
@@ -137,11 +141,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
                 'type'        => 'text',
                 'description' => sprintf(
     /* translators: %s: link to the custom domain guide */
-    esc_html__('Paste your free dedicated API endpoint from the %s (for example api-yourshop-1a2b….paygate.to) to keep payments running when the shared api.paygate.to is under attack. You can also use your own white-label domain. Leave as api.paygate.to to use the shared API.', 'instant-approval-payment-gateway'),
-    '<a href="' . esc_url('https://paygate.to/white-label-api-custom-domain-guide/#dedicated-endpoint') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
+    esc_html__('Required. Paste your free dedicated API endpoint from the %s (for example api-yourshop-1a2b….paygate.to), or your own white-label API domain. The shared api.paygate.to is no longer accepted.', 'instant-approval-payment-gateway'),
+    '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL . '#dedicated-endpoint') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
 ), // Escaping description
-                'default'     => PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN,
-                'placeholder' => PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN,
+                'default'     => '',
+                'placeholder' => 'api-yourshop-1a2b3c4d5e6f7a8b9c0d1e2f.paygate.to',
                 'desc_tip'    => false,
             ),
             'customprovider_wallet_address' => array(
@@ -192,17 +196,17 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
         );
     }
     /**
-     * Normalise the checkout domain on save (WC_Settings_API validate_{key}_field hook).
+     * Normalise and check the checkout domain on save (WC_Settings_API validate_{key}_field hook).
      */
     public function validate_customprovider_custom_domain_field($key, $value) {
-        return paygatedottogateway_sanitize_domain(is_null($value) ? '' : wp_unslash($value), PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN);
+        return paygatedottogateway_check_checkout_domain_setting(is_null($value) ? '' : wp_unslash($value));
     }
 
     /**
-     * Normalise the API domain on save (WC_Settings_API validate_{key}_field hook).
+     * Normalise and check the API endpoint on save (WC_Settings_API validate_{key}_field hook).
      */
     public function validate_customprovider_custom_api_domain_field($key, $value) {
-        return paygatedottogateway_sanitize_domain(is_null($value) ? '' : wp_unslash($value), PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN);
+        return paygatedottogateway_check_api_domain_setting(is_null($value) ? '' : wp_unslash($value));
     }
 
     /**
@@ -272,7 +276,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
             </th>
             <td class="forminp">
                 <?php if (is_wp_error($paygatedottogateway_customprovider_live)) : ?>
+                    <?php if ('paygatedottogateway_no_api_domain' === $paygatedottogateway_customprovider_live->get_error_code()) : ?>
+                    <p style="color:#d63638;"><?php echo esc_html($paygatedottogateway_customprovider_live->get_error_message()); ?></p>
+                    <?php else : ?>
                     <p style="color:#d63638;"><?php echo esc_html__('Could not load the provider list from PayGate right now. Reload this page in a moment. Your saved providers are kept when you save other settings.', 'instant-approval-payment-gateway'); ?></p>
+                    <?php endif; ?>
                     <?php if (!empty($paygatedottogateway_customprovider_selected)) : ?>
                         <p><?php echo esc_html__('Saved providers:', 'instant-approval-payment-gateway') . ' ' . esc_html(implode(', ', $paygatedottogateway_customprovider_selected)); ?></p>
                     <?php endif; ?>
@@ -468,6 +476,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Customprovider extends WC_Payment_Gat
         return parent::process_admin_options();
     }
     public function process_payment($order_id) {
+        // No own PayGate connection yet (API endpoint + checkout domain): tell the customer, create nothing.
+        if ('' === $this->customprovider_custom_api_domain || '' === $this->customprovider_custom_domain) {
+            paygatedottogateway_add_notice(paygatedottogateway_not_configured_message(), 'error');
+            return null;
+        }
         $order = wc_get_order($order_id);
         $paygatedottogateway_customprovider_provider = $this->paygatedotto_customprovider_get_chosen_provider();
         if ('' === $paygatedottogateway_customprovider_provider) {

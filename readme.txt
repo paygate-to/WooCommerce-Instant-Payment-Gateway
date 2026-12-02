@@ -4,7 +4,7 @@ Donate link: https://paygate.to/
 Tags: woocommerce,payment,instant,gateway
 Requires at least: 5.8
 Tested up to: 7.1
-Stable tag: 1.4.9
+Stable tag: 1.5.0
 Requires PHP: 7.2
 WC requires at least: 5.8
 WC tested up to: 11.2.2
@@ -31,7 +31,7 @@ Powerful plugin for WooCommerce that allows you to accept payments for your high
 * Minimum order amount starts from $1 USD only for some providers.
 * Customizable payment gateway icon for each provider.
 * Multi-currency support
-* Use your own custom domain name for generated checkout links and all API calls (optional feature).
+* Your own checkout domain and your own dedicated API endpoint for all checkout links and API calls (required).
 
 Minimum allowed order amount varies per payment provider you can [check the full list of minimum order value per payment provider](https://paygate.to/instant-payment-gateway/#minimumorder).
 
@@ -82,6 +82,14 @@ Anyone can use our payment plugin instantly without providing any information. H
 2. screenshot-2.png
 
 == Changelog ==
+
+= V1.5.0 =
+
+* Changed: your own dedicated API endpoint and your own checkout domain are now required. The shared api.paygate.to and checkout.paygate.to no longer accept store payments, so there is no longer a default.
+* Changed: saving the settings with a missing or shared address shows an error. Until both are set, the gateway shows customers a clear message at checkout and creates no payment.
+* Changed: the admin notice is now an error that stays until the settings are fixed.
+* Changed: hosted checkout links now pass your checkout domain to the payment page, so links and API calls stay on your own domain, including when your endpoint runs behind your own server.
+* Custom provider mode: the provider list loads from your own API endpoint only.
 
 = V1.4.9 =
 
@@ -305,5 +313,8 @@ Anyone can use our payment plugin instantly without providing any information. H
 
 
 == Upgrade Notice ==
+
+= V1.5.0 =
+Action required: add your free dedicated API endpoint and your own checkout domain in the PayGate settings. The shared PayGate addresses no longer accept store payments.
 
 Checkout new plugin features. Always make sure to insert your payout wallet for active gateways.

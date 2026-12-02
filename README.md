@@ -11,7 +11,7 @@ Instant WooCommerce payment gateway to accept credit or debit cards or Google Pa
 - **Zero chargebacks**: all payments are final.
 - Multi-provider hosted payment page that picks the best provider for each customer's country, or one provider of your choice.
 - Payment confirmations signed by PayGate.to and verified by the module: orders are updated automatically.
-- Works with your own checkout domain and a free dedicated API endpoint ([custom domain guide](https://paygate.to/white-label-api-custom-domain-guide/)).
+- Requires your own checkout domain and a free dedicated API endpoint ([custom domain guide](https://paygate.to/white-label-api-custom-domain-guide/)). The shared api.paygate.to and checkout.paygate.to no longer accept store payments.
 - Fees: **1% + provider fees**.
 
 📘 **Step-by-step guide with screenshots:** [https://paygate.to/instant-payment-gateway/woocommerce/](https://paygate.to/instant-payment-gateway/woocommerce/)
@@ -55,12 +55,12 @@ Instant WooCommerce payment gateway to accept credit or debit cards or Google Pa
 |---|---|---|
 | Wallet Address (required) | Your USDC (Polygon) payout address. Saving fails with "Invalid Wallet Address" if it is not a `0x` address. | – |
 | Title / Description | What customers see at checkout. | Credit Card / Pay via credit card |
-| Custom Domain | Domain of the hosted payment page. | checkout.paygate.sbs |
-| Custom API Domain | Your free dedicated API endpoint or white-label domain. | api.paygate.to |
+| Custom Domain | Required. Your own domain for the hosted payment page, e.g. checkout.yourdomain.com. | none |
+| Custom API Domain | Required. Your free dedicated API endpoint (api-….paygate.to) or your own API domain. | none |
 | Fees Tolerance | How far below the total a payment may be before the order is marked Failed. | 40% |
 | Icon URL | Icon shown at checkout. | empty |
 | Custom Logo URL, Background / Theme / Button Color | Branding of the hosted page (hosted mode). | empty |
-| Payment Providers, Minimum Amount | Custom provider mode: tick one or more providers from the live [provider list](https://api.paygate.to/control/provider-status/), loaded each time the settings page opens. With more than one, customers choose at checkout. Each provider's own minimum is checked, plus your USD Minimum Amount. | –, 15 |
+| Payment Providers, Minimum Amount | Custom provider mode: tick one or more providers from the live provider list (control/provider-status/ on your API endpoint), loaded each time the settings page opens. With more than one, customers choose at checkout. Each provider's own minimum is checked, plus your USD Minimum Amount. | –, 15 |
 
 ## Order statuses
 

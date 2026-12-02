@@ -4,7 +4,7 @@
  * Plugin Name: Instant Approval Payment Gateway with Instant Payouts
  * Plugin URI: https://paygate.to/instant-payment-gateway/
  * Description: Instant Approval High Risk Merchant Gateway with instant payouts to your USDC wallet.
- * Version: 1.4.9
+ * Version: 1.5.0
  * Requires Plugins: woocommerce
  * Requires at least: 5.8
  * WC requires at least: 5.8
@@ -119,21 +119,20 @@ function paygatedottogateway_enqueue_styles()
 add_action('wp_enqueue_scripts', 'paygatedottogateway_enqueue_styles');
 
 /**
- * Default PayGate hosts, used when a gateway's custom domain setting is empty.
+ * A store must use its own PayGate connection: the shared api.paygate.to / api.paygate.sbs
+ * and the shared hosted checkout no longer accept store traffic. There is no default host;
+ * a gateway without its own API endpoint and checkout domain shows a clear error at checkout.
  */
-if (!defined('PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN')) {
-    define('PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN', 'api.paygate.to');
-}
-if (!defined('PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN')) {
-    define('PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN', 'checkout.paygate.sbs');
+if (!defined('PAYGATEDOTTOGATEWAY_GUIDE_URL')) {
+    define('PAYGATEDOTTOGATEWAY_GUIDE_URL', 'https://paygate.to/white-label-api-custom-domain-guide/');
 }
 
 /**
  * Normalise a custom domain setting to a bare host (optionally with a path).
  *
  * Strips the scheme, surrounding whitespace and trailing slashes, so admins can
- * paste either "api.example.com" or "https://api.example.com/". Falls back to
- * the given default when the value is empty or not a valid host.
+ * paste either "api.example.com" or "https://api.example.com/". Returns the given
+ * default (empty by default) when the value is empty or not a valid host.
  *
  * @param string $paygatedottogateway_domain  Raw setting value.
  * @param string $paygatedottogateway_default Fallback host.
@@ -158,8 +157,114 @@ function paygatedottogateway_sanitize_domain($paygatedottogateway_domain, $payga
 }
 
 /**
+ * Whether a host belongs to PayGate itself (paygate.to / paygate.sbs and their subdomains).
+ *
+ * @param string $paygatedottogateway_host Lowercase host name.
+ * @return bool
+ */
+function paygatedottogateway_is_paygate_host($paygatedottogateway_host)
+{
+    return 'paygate.to' === $paygatedottogateway_host || 'paygate.sbs' === $paygatedottogateway_host
+        || (bool) preg_match('/\.paygate\.(to|sbs)$/', $paygatedottogateway_host);
+}
+
+/**
+ * The host part of a sanitised domain setting, lowercased ('' when there is none).
+ *
+ * @param string $paygatedottogateway_domain Sanitised domain (may include a path).
+ * @return string
+ */
+function paygatedottogateway_domain_host($paygatedottogateway_domain)
+{
+    if ('' === (string) $paygatedottogateway_domain) {
+        return '';
+    }
+    $paygatedottogateway_host = wp_parse_url('https://' . $paygatedottogateway_domain, PHP_URL_HOST);
+    return is_string($paygatedottogateway_host) ? strtolower(rtrim($paygatedottogateway_host, '.')) : '';
+}
+
+/**
+ * The store's API endpoint: a dedicated PayGate endpoint (api-….paygate.to) or the
+ * merchant's own API domain. Empty when the setting is empty, invalid, or another
+ * PayGate address such as the shared api.paygate.to.
+ *
+ * @param string $paygatedottogateway_value Raw or saved setting value.
+ * @return string
+ */
+function paygatedottogateway_valid_api_domain($paygatedottogateway_value)
+{
+    $paygatedottogateway_domain = paygatedottogateway_sanitize_domain($paygatedottogateway_value);
+    $paygatedottogateway_host   = paygatedottogateway_domain_host($paygatedottogateway_domain);
+    if ('' === $paygatedottogateway_host || false === strpos($paygatedottogateway_host, '.')) {
+        return '';
+    }
+    if (preg_match('/^api-(?:[a-z0-9]{1,34}-)?[0-9a-f]{24}\.paygate\.to$/', $paygatedottogateway_host)) {
+        return $paygatedottogateway_host;
+    }
+    return paygatedottogateway_is_paygate_host($paygatedottogateway_host) ? '' : $paygatedottogateway_domain;
+}
+
+/**
+ * The store's own checkout domain (connected to its worker). PayGate addresses such as
+ * checkout.paygate.to are not accepted. Empty when not set or not valid.
+ *
+ * @param string $paygatedottogateway_value Raw or saved setting value.
+ * @return string
+ */
+function paygatedottogateway_valid_checkout_domain($paygatedottogateway_value)
+{
+    $paygatedottogateway_domain = paygatedottogateway_sanitize_domain($paygatedottogateway_value);
+    $paygatedottogateway_host   = paygatedottogateway_domain_host($paygatedottogateway_domain);
+    if ('' === $paygatedottogateway_host || false === strpos($paygatedottogateway_host, '.') || paygatedottogateway_is_paygate_host($paygatedottogateway_host)) {
+        return '';
+    }
+    return $paygatedottogateway_domain;
+}
+
+/**
+ * Settings-save check for the API endpoint field: keeps what the admin typed (normalised)
+ * and explains why it cannot be used.
+ *
+ * @param string $paygatedottogateway_value Posted value.
+ * @return string
+ */
+function paygatedottogateway_check_api_domain_setting($paygatedottogateway_value)
+{
+    $paygatedottogateway_domain = paygatedottogateway_sanitize_domain($paygatedottogateway_value);
+    if ('' === paygatedottogateway_valid_api_domain($paygatedottogateway_domain)) {
+        WC_Admin_Settings::add_error(__('PayGate: the API endpoint is required. Paste your free dedicated API endpoint (api-yourshop-….paygate.to) or your own API domain. The shared api.paygate.to is no longer accepted.', 'instant-approval-payment-gateway'));
+    }
+    return $paygatedottogateway_domain;
+}
+
+/**
+ * Settings-save check for the checkout domain field.
+ *
+ * @param string $paygatedottogateway_value Posted value.
+ * @return string
+ */
+function paygatedottogateway_check_checkout_domain_setting($paygatedottogateway_value)
+{
+    $paygatedottogateway_domain = paygatedottogateway_sanitize_domain($paygatedottogateway_value);
+    if ('' === paygatedottogateway_valid_checkout_domain($paygatedottogateway_domain)) {
+        WC_Admin_Settings::add_error(__('PayGate: your own checkout domain is required, for example checkout.yourdomain.com. PayGate addresses such as checkout.paygate.to are no longer accepted.', 'instant-approval-payment-gateway'));
+    }
+    return $paygatedottogateway_domain;
+}
+
+/**
+ * The message a customer sees when a gateway is not set up with its own PayGate connection.
+ *
+ * @return string
+ */
+function paygatedottogateway_not_configured_message()
+{
+    return __('Payment error:', 'instant-approval-payment-gateway') . ' ' . __('This payment method is not set up yet. Please choose another payment method or contact the store.', 'instant-approval-payment-gateway');
+}
+
+/**
  * Read a gateway's configured API domain outside the gateway instance (e.g. in
- * the REST payment callback), falling back to the default PayGate API host.
+ * the REST payment callback). Empty when the gateway has no valid API endpoint.
  *
  * @param string $paygatedottogateway_gateway_id Gateway id.
  * @param string $paygatedottogateway_option_key Settings key holding the API domain.
@@ -172,11 +277,11 @@ function paygatedottogateway_get_api_domain($paygatedottogateway_gateway_id, $pa
         ? $paygatedottogateway_settings[$paygatedottogateway_option_key]
         : '';
 
-    return paygatedottogateway_sanitize_domain($paygatedottogateway_value, PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN);
+    return paygatedottogateway_valid_api_domain($paygatedottogateway_value);
 }
 
 /**
- * Build a PayGate API URL on the configured (custom or default) API domain.
+ * Build a PayGate API URL on the gateway's own API endpoint ('' when there is none).
  *
  * Query values are RFC 3986 encoded via add_query_arg() and the final URL is
  * passed through esc_url_raw() before being used in wp_remote_get().
@@ -189,7 +294,7 @@ function paygatedottogateway_get_api_domain($paygatedottogateway_gateway_id, $pa
 function paygatedottogateway_api_url($paygatedottogateway_domain, $paygatedottogateway_path, $paygatedottogateway_args = array())
 {
     if ('' === (string) $paygatedottogateway_domain) {
-        $paygatedottogateway_domain = PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN;
+        return '';
     }
 
     $paygatedottogateway_url = 'https://' . $paygatedottogateway_domain . '/' . ltrim($paygatedottogateway_path, '/');
@@ -202,24 +307,28 @@ function paygatedottogateway_api_url($paygatedottogateway_domain, $paygatedottog
 }
 
 /**
- * Admin notice: while an enabled PayGate gateway still uses the shared api.paygate.to,
- * point the store manager to a free dedicated API endpoint. Dismissed per user.
+ * Admin notice: an enabled PayGate gateway has no API endpoint or no checkout domain of its
+ * own, so customers who choose it get an error. Shown until the settings are fixed.
  */
 function paygatedottogateway_endpoint_notice()
 {
-    if (!current_user_can('manage_woocommerce') || get_user_meta(get_current_user_id(), 'paygatedottogateway_endpoint_notice_dismissed', true)) {
+    if (!current_user_can('manage_woocommerce')) {
         return;
     }
 
     $paygatedottogateway_gateways = array(
-        'paygatedotto-instant-payment-gateway-hostedpaygatedotto' => 'hostedpaygatedotto_custom_api_domain',
-        'paygatedotto-instant-payment-gateway-customprovider'     => 'customprovider_custom_api_domain',
+        'paygatedotto-instant-payment-gateway-hostedpaygatedotto' => array('hostedpaygatedotto_custom_api_domain', 'hostedpaygatedotto_custom_domain'),
+        'paygatedotto-instant-payment-gateway-customprovider'     => array('customprovider_custom_api_domain', 'customprovider_custom_domain'),
     );
     $paygatedottogateway_section = '';
-    foreach ($paygatedottogateway_gateways as $paygatedottogateway_id => $paygatedottogateway_key) {
+    foreach ($paygatedottogateway_gateways as $paygatedottogateway_id => $paygatedottogateway_keys) {
         $paygatedottogateway_settings = get_option('woocommerce_' . $paygatedottogateway_id . '_settings', array());
-        if (is_array($paygatedottogateway_settings) && isset($paygatedottogateway_settings['enabled']) && 'yes' === $paygatedottogateway_settings['enabled']
-            && PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN === paygatedottogateway_get_api_domain($paygatedottogateway_id, $paygatedottogateway_key)) {
+        if (!is_array($paygatedottogateway_settings) || !isset($paygatedottogateway_settings['enabled']) || 'yes' !== $paygatedottogateway_settings['enabled']) {
+            continue;
+        }
+        $paygatedottogateway_api      = isset($paygatedottogateway_settings[$paygatedottogateway_keys[0]]) ? $paygatedottogateway_settings[$paygatedottogateway_keys[0]] : '';
+        $paygatedottogateway_checkout = isset($paygatedottogateway_settings[$paygatedottogateway_keys[1]]) ? $paygatedottogateway_settings[$paygatedottogateway_keys[1]] : '';
+        if ('' === paygatedottogateway_valid_api_domain($paygatedottogateway_api) || '' === paygatedottogateway_valid_checkout_domain($paygatedottogateway_checkout)) {
             $paygatedottogateway_section = $paygatedottogateway_id;
             break;
         }
@@ -228,37 +337,20 @@ function paygatedottogateway_endpoint_notice()
         return;
     }
 
-    $paygatedottogateway_guide_url    = 'https://paygate.to/white-label-api-custom-domain-guide/#dedicated-endpoint';
     $paygatedottogateway_settings_url = admin_url('admin.php?page=wc-settings&tab=checkout&section=' . $paygatedottogateway_section);
-    $paygatedottogateway_dismiss_url  = wp_nonce_url(add_query_arg('paygatedottogateway_dismiss_endpoint_notice', '1'), 'paygatedottogateway_dismiss_endpoint_notice');
 
-    echo '<div class="notice notice-info"><p><strong>' . esc_html__('PayGate: protect your payments with a dedicated API endpoint.', 'instant-approval-payment-gateway') . '</strong> '
-        . esc_html__('Your store still uses the shared api.paygate.to. A free DDoS-protected endpoint of your own keeps your payments running when the shared address is under attack.', 'instant-approval-payment-gateway') . '</p><p>'
+    echo '<div class="notice notice-error"><p><strong>' . esc_html__('PayGate: card payments cannot be completed until you add your own API endpoint and checkout domain.', 'instant-approval-payment-gateway') . '</strong> '
+        . esc_html__('The shared api.paygate.to and checkout.paygate.to no longer accept store payments. Customers who choose PayGate at checkout see an error until this is fixed.', 'instant-approval-payment-gateway') . '</p><p>'
         . sprintf(
-            /* translators: 1: "Get your dedicated endpoint" link, 2: "Custom API Domain" field name, 3: "PayGate settings" link */
-            esc_html__('%1$s (about one minute), then paste it into %2$s in %3$s.', 'instant-approval-payment-gateway'),
-            '<a href="' . esc_url($paygatedottogateway_guide_url) . '" target="_blank" rel="noopener noreferrer">' . esc_html__('Get your dedicated endpoint', 'instant-approval-payment-gateway') . '</a>',
-            '<strong>' . esc_html__('Custom API Domain', 'instant-approval-payment-gateway') . '</strong>',
+            /* translators: 1: "Get your dedicated endpoint" link, 2: "custom domain guide" link, 3: "PayGate settings" link */
+            esc_html__('%1$s (about one minute) and connect your checkout domain with the %2$s, then paste both into %3$s.', 'instant-approval-payment-gateway'),
+            '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL . '#dedicated-endpoint') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('Get your dedicated endpoint', 'instant-approval-payment-gateway') . '</a>',
+            '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL) . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>',
             '<a href="' . esc_url($paygatedottogateway_settings_url) . '">' . esc_html__('PayGate settings', 'instant-approval-payment-gateway') . '</a>'
         )
-        . ' <a href="' . esc_url($paygatedottogateway_dismiss_url) . '">' . esc_html__('Dismiss', 'instant-approval-payment-gateway') . '</a></p></div>';
+        . '</p></div>';
 }
 add_action('admin_notices', 'paygatedottogateway_endpoint_notice');
-
-/**
- * Remember that the current user dismissed the dedicated endpoint notice.
- */
-function paygatedottogateway_dismiss_endpoint_notice()
-{
-    if (!isset($_GET['paygatedottogateway_dismiss_endpoint_notice']) || !current_user_can('manage_woocommerce')) {
-        return;
-    }
-    check_admin_referer('paygatedottogateway_dismiss_endpoint_notice');
-    update_user_meta(get_current_user_id(), 'paygatedottogateway_endpoint_notice_dismissed', 1);
-    wp_safe_redirect(remove_query_arg(array('paygatedottogateway_dismiss_endpoint_notice', '_wpnonce')));
-    exit;
-}
-add_action('admin_init', 'paygatedottogateway_dismiss_endpoint_notice');
 
 include_once(plugin_dir_path(__FILE__) . 'includes/paygatedottogateway-callback-signature.php'); // PayGate callback signature verification (loads before the gateways)
 include_once(plugin_dir_path(__FILE__) . 'includes/class-paygatedotto-instant-payment-gateway-hostedpaygatedotto.php'); // Include the payment gateway class

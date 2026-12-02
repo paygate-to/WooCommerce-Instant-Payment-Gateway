@@ -40,8 +40,8 @@ class PayGateDotTo_Instant_Payment_Gateway_Hostedpaygatedotto extends WC_Payment
 		$this->button_color       = sanitize_text_field($this->get_option('button_color'));
 		$this->theme_color       = sanitize_text_field($this->get_option('theme_color'));
         // Use the configured settings for redirect and icon URLs
-        $this->hostedpaygatedotto_custom_domain = paygatedottogateway_sanitize_domain($this->get_option('hostedpaygatedotto_custom_domain'), PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN);
-        $this->hostedpaygatedotto_custom_api_domain = paygatedottogateway_sanitize_domain($this->get_option('hostedpaygatedotto_custom_api_domain'), PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN);
+        $this->hostedpaygatedotto_custom_domain = paygatedottogateway_valid_checkout_domain($this->get_option('hostedpaygatedotto_custom_domain'));
+        $this->hostedpaygatedotto_custom_api_domain = paygatedottogateway_valid_api_domain($this->get_option('hostedpaygatedotto_custom_api_domain'));
         $this->hostedpaygatedotto_wallet_address = sanitize_text_field($this->get_option('hostedpaygatedotto_wallet_address'));
 		$this->hostedpaygatedotto_tolerance_percentage = sanitize_text_field($this->get_option('hostedpaygatedotto_tolerance_percentage'));
         $this->icon_url     = sanitize_url($this->get_option('icon_url'));
@@ -76,10 +76,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Hostedpaygatedotto extends WC_Payment
                 'type'        => 'text',
                 'description' => sprintf(
     /* translators: %s: link to the custom domain guide */
-    esc_html__('Follow the %s to use your own domain name for the checkout pages and links.', 'instant-approval-payment-gateway'),
-    '<a href="' . esc_url('https://paygate.to/white-label-api-custom-domain-guide/') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
+    esc_html__('Required. Your own checkout domain, for example checkout.yourdomain.com. Connect it with the %s. PayGate addresses such as checkout.paygate.to are no longer accepted.', 'instant-approval-payment-gateway'),
+    '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL) . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
 ), // Escaping description
-                'default'     => esc_html__('checkout.paygate.sbs', 'instant-approval-payment-gateway'), // Escaping default value
+                'default'     => '',
+                'placeholder' => 'checkout.yourdomain.com',
                 'desc_tip'    => false,
             ),
             'hostedpaygatedotto_custom_api_domain' => array(
@@ -87,11 +88,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Hostedpaygatedotto extends WC_Payment
                 'type'        => 'text',
                 'description' => sprintf(
     /* translators: %s: link to the custom domain guide */
-    esc_html__('Paste your free dedicated API endpoint from the %s (for example api-yourshop-1a2b….paygate.to) to keep payments running when the shared api.paygate.to is under attack. You can also use your own white-label domain. Leave as api.paygate.to to use the shared API.', 'instant-approval-payment-gateway'),
-    '<a href="' . esc_url('https://paygate.to/white-label-api-custom-domain-guide/#dedicated-endpoint') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
+    esc_html__('Required. Paste your free dedicated API endpoint from the %s (for example api-yourshop-1a2b….paygate.to), or your own white-label API domain. The shared api.paygate.to is no longer accepted.', 'instant-approval-payment-gateway'),
+    '<a href="' . esc_url(PAYGATEDOTTOGATEWAY_GUIDE_URL . '#dedicated-endpoint') . '" target="_blank" rel="noopener noreferrer">' . esc_html__('custom domain guide', 'instant-approval-payment-gateway') . '</a>'
 ), // Escaping description
-                'default'     => PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN,
-                'placeholder' => PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN,
+                'default'     => '',
+                'placeholder' => 'api-yourshop-1a2b3c4d5e6f7a8b9c0d1e2f.paygate.to',
                 'desc_tip'    => false,
             ),
             'hostedpaygatedotto_wallet_address' => array(
@@ -152,17 +153,17 @@ class PayGateDotTo_Instant_Payment_Gateway_Hostedpaygatedotto extends WC_Payment
         );
     }
     /**
-     * Normalise the checkout domain on save (WC_Settings_API validate_{key}_field hook).
+     * Normalise and check the checkout domain on save (WC_Settings_API validate_{key}_field hook).
      */
     public function validate_hostedpaygatedotto_custom_domain_field($key, $value) {
-        return paygatedottogateway_sanitize_domain(is_null($value) ? '' : wp_unslash($value), PAYGATEDOTTOGATEWAY_DEFAULT_CHECKOUT_DOMAIN);
+        return paygatedottogateway_check_checkout_domain_setting(is_null($value) ? '' : wp_unslash($value));
     }
 
     /**
-     * Normalise the API domain on save (WC_Settings_API validate_{key}_field hook).
+     * Normalise and check the API endpoint on save (WC_Settings_API validate_{key}_field hook).
      */
     public function validate_hostedpaygatedotto_custom_api_domain_field($key, $value) {
-        return paygatedottogateway_sanitize_domain(is_null($value) ? '' : wp_unslash($value), PAYGATEDOTTOGATEWAY_DEFAULT_API_DOMAIN);
+        return paygatedottogateway_check_api_domain_setting(is_null($value) ? '' : wp_unslash($value));
     }
 
 	 // Add this method to validate the wallet address in wp-admin
@@ -189,6 +190,11 @@ class PayGateDotTo_Instant_Payment_Gateway_Hostedpaygatedotto extends WC_Payment
         return parent::process_admin_options();
     }
     public function process_payment($order_id) {
+        // No own PayGate connection yet (API endpoint + checkout domain): tell the customer, create nothing.
+        if ('' === $this->hostedpaygatedotto_custom_api_domain || '' === $this->hostedpaygatedotto_custom_domain) {
+            paygatedottogateway_add_notice(paygatedottogateway_not_configured_message(), 'error');
+            return null;
+        }
         $order = wc_get_order($order_id);
         $paygatedottogateway_hostedpaygatedotto_currency = get_woocommerce_currency();
 		$paygatedottogateway_hostedpaygatedotto_total = $order->get_total();
@@ -275,7 +281,7 @@ if (is_wp_error($paygatedottogateway_hostedpaygatedotto_gen_wallet)) {
         // Redirect to payment page
         return array(
             'result'   => 'success',
-            'redirect' => 'https://' . $this->hostedpaygatedotto_custom_domain . '/pay.php?address=' . $paygatedottogateway_hostedpaygatedotto_gen_addressIn . '&amount=' . (float)$paygatedottogateway_hostedpaygatedotto_final_total . '&email=' . $paygatedottogateway_hostedpaygatedotto_email . '&currency=' . $paygatedottogateway_hostedpaygatedotto_currency . (isset($this->logo_url) && $this->logo_url ? '&logo=' . urlencode($this->logo_url) : '') . (isset($this->background_color) && $this->background_color ? '&background=' . urlencode($this->background_color) : '') . (isset($this->theme_color) && $this->theme_color ? '&theme=' . urlencode($this->theme_color) : '') . (isset($this->button_color) && $this->button_color ? '&button=' . urlencode($this->button_color) : ''),);
+            'redirect' => 'https://' . $this->hostedpaygatedotto_custom_domain . '/pay.php?address=' . $paygatedottogateway_hostedpaygatedotto_gen_addressIn . '&amount=' . (float)$paygatedottogateway_hostedpaygatedotto_final_total . '&email=' . $paygatedottogateway_hostedpaygatedotto_email . '&currency=' . $paygatedottogateway_hostedpaygatedotto_currency . '&domain=' . rawurlencode($this->hostedpaygatedotto_custom_domain) . (isset($this->logo_url) && $this->logo_url ? '&logo=' . urlencode($this->logo_url) : '') . (isset($this->background_color) && $this->background_color ? '&background=' . urlencode($this->background_color) : '') . (isset($this->theme_color) && $this->theme_color ? '&theme=' . urlencode($this->theme_color) : '') . (isset($this->button_color) && $this->button_color ? '&button=' . urlencode($this->button_color) : ''),);
     }
 
 public function paygatedotto_instant_payment_gateway_get_icon_url() {
